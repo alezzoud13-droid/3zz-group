@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>بيانات الشحن — العز للعود</title>
+<title>بياناتك — العز للعود</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@400;600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css?v=20261103e">
@@ -15,6 +15,7 @@
     <p class="muted" id="msg" style="margin:0">جاري التحميل…</p>
   </div>
   <div class="panel" id="form" hidden>
+    <div id="shipWrap" style="display:grid;gap:12px">
     <h3>بيانات الشحن</h3>
     <div class="field"><label for="rcv_name">اسم المستلم</label><input type="text" id="rcv_name" autocomplete="name"></div>
     <div class="field"><label for="rcv_phone">جوال المستلم</label><input type="tel" id="rcv_phone" dir="ltr" autocomplete="tel"></div>
@@ -22,12 +23,14 @@
     <div class="field"><label for="rcv_city">المدينة</label><input type="text" id="rcv_city"></div>
     <div class="field"><label for="address">الحي والشارع</label><textarea id="address"></textarea></div>
     <div class="field"><label for="short_code">الرمز المختصر للعنوان الوطني (مثال: RRRD2929)</label><input type="text" id="short_code" dir="ltr"></div>
+    </div>
     <div id="bankWrap" hidden style="display:grid;gap:12px">
       <h3>الحساب البنكي للتحويل</h3>
       <div class="note">بياناتك البنكية تتشفّر على جهازك قبل الإرسال، وما يقدر يقرأها إلا مدير التسويق.</div>
-      <div class="field"><label for="holder">اسم صاحب الحساب</label><input type="text" id="holder"></div>
+      <div class="field"><label for="holder">اسم صاحب الحساب (كما في البنك)</label><input type="text" id="holder"></div>
+      <div class="field"><label for="iban">رقم الآيبان (IBAN)</label><input type="text" id="iban" dir="ltr" placeholder="SA00 0000 0000 0000 0000 0000" autocomplete="off"><div class="small muted" id="ibanChk"></div></div>
       <div class="field"><label for="bank">البنك</label><input type="text" id="bank"></div>
-      <div class="field"><label for="iban">رقم الآيبان (IBAN)</label><input type="text" id="iban" dir="ltr" placeholder="SA..."></div>
+      <div class="field" id="noteWrap" hidden><label for="hnote">الحساب مو باسمك؟ اكتب صاحب الحساب وعلاقتك فيه</label><input type="text" id="hnote" placeholder="مثال: حساب أخوي / حساب مؤسستي"></div>
     </div>
     <button class="btn primary" id="send" type="button">إرسال</button>
   </div>
@@ -44,16 +47,37 @@
   const { data, error } = await sb.rpc('intake_get', { p_token: token });
   if (error || !data) return say('الرابط غير صحيح أو انتهى. تواصل مع الموظف اللي أرسله لك.');
   say(`هلا ${data.name}، نورتنا. عبّ بياناتك تحت عشان نشحن لك${data.campaign ? ' منتج حملة «' + data.campaign + '»' : ''}.`);
-  if (data.done) say(`شكراً ${data.name}، بياناتك وصلتنا. إذا تبي تعدّلها عبّها مرة ثانية وأرسل.`);
-  $('form').hidden = false;
-  const withBank = !data.no_pay && data.bank_pub; $('bankWrap').hidden = !withBank;
+  /* قرار 63: الرابط يطلب البيانات البنكية مع العنوان. لو العنوان انرسل قبل والبنك ناقص، يطلب البنك بس */
+  const withBank = !!(data.need_bank && data.bank_pub), bankOnly = data.done && withBank;
+  if (data.done && !withBank) { say(`شكراً ${data.name}، بياناتك وصلتنا${data.has_bank ? ' (الحساب البنكي مسجّل ••••' + (data.bank_last4 || '') + ')' : ''}. لو تحتاج تعديل، كلّم الموظف اللي أرسل لك الرابط.`); return; }
+  if (bankOnly) say(`هلا ${data.name}، باقي بس الحساب البنكي للتحويل.`);
+  $('form').hidden = false; $('shipWrap').hidden = bankOnly; $('bankWrap').hidden = !withBank;
+  const BANKS = { '10': 'البنك الأهلي السعودي', '40': 'البنك الأهلي السعودي (سامبا سابقاً)', '80': 'مصرف الراجحي', '20': 'بنك الرياض', '05': 'مصرف الإنماء', '15': 'بنك البلاد', '30': 'البنك العربي الوطني', '45': 'البنك السعودي الأول (ساب)', '50': 'البنك السعودي الأول (الأول سابقاً)', '55': 'البنك السعودي الفرنسي', '60': 'بنك الجزيرة', '65': 'البنك السعودي للاستثمار' };
+  const norm = v => String(v || '').replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[\s\u200e\u200f\u202a-\u202e\-]/g, '').toUpperCase();
+  const check = v => { const x = norm(v);
+    if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(x)) return { ok: false, msg: 'الآيبان يبدأ بحرفين (SA) ثم أرقام' };
+    if (x.startsWith('SA') && !/^SA\d{22}$/.test(x)) return { ok: false, msg: 'الآيبان السعودي 24 خانة (SA و22 رقم)' };
+    let m = 0; for (const ch of x.slice(4) + x.slice(0, 4)) { const n = /\d/.test(ch) ? ch : String(ch.charCodeAt(0) - 55); for (const g of n) m = (m * 10 + +g) % 97; }
+    if (m !== 1) return { ok: false, msg: 'فيه رقم غلط في الآيبان — راجعه رقم رقم' };
+    return { ok: true, iban: x, bank: x.startsWith('SA') ? (BANKS[x.slice(4, 6)] || '') : '', last4: x.slice(-4) }; };
+  const toks = v => String(v || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(w => w.length > 1 && !['ال', 'بن', 'بنت', 'ابو', 'bin', 'al', 'abu'].includes(w));
+  const names = (data.infl_names || [data.name]).filter(Boolean);
+  const matches = h => { const s = new Set(toks(h)); return !names.length || names.some(n => toks(n).some(w => s.has(w))); };
+  let bankTouched = false; $('bank').oninput = () => { bankTouched = true; };
+  const recheck = () => { const v = $('iban').value.trim(), c = v ? check(v) : null; $('ibanChk').textContent = !c ? '' : c.ok ? '✓ الآيبان سليم' + (c.bank ? ' · ' + c.bank : '') : c.msg; $('ibanChk').style.color = c && !c.ok ? '#b42318' : '';
+    if (c && c.ok && c.bank && !bankTouched) $('bank').value = c.bank; const h = $('holder').value.trim(); $('noteWrap').hidden = !h || matches(h); };
+  $('iban').oninput = recheck; $('holder').oninput = recheck;
   $('send').onclick = async () => {
     const p = {}; ['rcv_name','rcv_phone','rcv_city','address','short_code','country'].forEach(k => p[k] = $(k).value.trim());
-    if (!data.no_ship && (!p.rcv_name || !p.rcv_phone || !p.rcv_city || !p.address)) { alertBox('عبّ الاسم والجوال والمدينة والعنوان'); return; }
+    if (!bankOnly && !data.no_ship && (!p.rcv_name || !p.rcv_phone || !p.rcv_city || !p.address)) { alertBox('عبّ الاسم والجوال والمدينة والعنوان'); return; }
     let cipher = null;
     if (withBank) {
-      const b = { holder: $('holder').value.trim(), bank: $('bank').value.trim(), iban: $('iban').value.replace(/\s/g,'').toUpperCase() };
-      if (!b.holder || !/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(b.iban)) { alertBox('اكتب اسم صاحب الحساب والآيبان كامل (يبدأ بـ SA)'); return; }
+      const c = check($('iban').value), b = { holder: $('holder').value.trim(), bank: $('bank').value.trim(), iban: c.iban };
+      if (!b.holder) { alertBox('اكتب اسم صاحب الحساب'); return; }
+      if (!c.ok) { alertBox(c.msg); return; }
+      if (!b.bank) { alertBox('اكتب اسم البنك'); return; }
+      const hn = $('hnote').value.trim(); if (!matches(b.holder) && hn.length < 3) { alertBox('الحساب مو باسمك — اكتب صاحب الحساب وعلاقتك فيه'); return; }
+      p.bank_name = b.bank; p.last4 = c.last4; p.holder_note = matches(b.holder) ? '' : hn;
       const pub = await crypto.subtle.importKey('jwk', data.bank_pub, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
       const k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
       const iv = crypto.getRandomValues(new Uint8Array(12));
