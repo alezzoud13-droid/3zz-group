@@ -19,7 +19,7 @@
     <h3>بيانات الشحن</h3>
     <div class="field"><label for="rcv_name">اسم المستلم</label><input type="text" id="rcv_name" autocomplete="name"></div>
     <div class="field"><label for="rcv_phone">جوال المستلم</label><input type="tel" id="rcv_phone" dir="ltr" autocomplete="tel"></div>
-    <div class="field"><label for="country">الدولة</label><input type="text" id="country" value="السعودية"></div>
+    <div class="field"><label for="country">الدولة</label><select id="country"><option>السعودية</option><option>الإمارات</option><option>الكويت</option><option>قطر</option><option>البحرين</option><option>عُمان</option><option>اليمن</option><option>العراق</option><option>الأردن</option><option>لبنان</option><option>سوريا</option><option>فلسطين</option><option>مصر</option><option>السودان</option><option>ليبيا</option><option>تونس</option><option>الجزائر</option><option>المغرب</option><option>تركيا</option><option>باكستان</option><option>الهند</option><option>بريطانيا</option><option>ألمانيا</option><option>فرنسا</option><option>أمريكا</option><option>كندا</option><option value="">دولة ثانية</option></select><input type="text" id="country2" hidden aria-label="اسم الدولة" placeholder="اكتب اسم الدولة كامل" style="margin-top:6px"></div>
     <div class="field"><label for="rcv_city">المدينة</label><input type="text" id="rcv_city"></div>
     <div class="field"><label for="address">الحي والشارع</label><textarea id="address"></textarea></div>
     <div class="field"><label for="short_code">الرمز المختصر للعنوان الوطني (مثال: RRRD2929)</label><input type="text" id="short_code" dir="ltr"></div>
@@ -67,8 +67,11 @@
   const recheck = () => { const v = $('iban').value.trim(), c = v ? check(v) : null; $('ibanChk').textContent = !c ? '' : c.ok ? '✓ الآيبان سليم' + (c.bank ? ' · ' + c.bank : '') : c.msg; $('ibanChk').style.color = c && !c.ok ? '#b42318' : '';
     if (c && c.ok && c.bank && !bankTouched) $('bank').value = c.bank; const h = $('holder').value.trim(); $('noteWrap').hidden = !h || matches(h); };
   $('iban').oninput = recheck; $('holder').oninput = recheck;
+  $('country').onchange = () => { $('country2').hidden = !!$('country').value; };   /* قرار 113 */
   $('send').onclick = async () => {
     const p = {}; ['rcv_name','rcv_phone','rcv_city','address','short_code','country'].forEach(k => p[k] = $(k).value.trim());
+    if (!p.country) p.country = $('country2').value.trim();
+    if (!bankOnly && !data.no_ship && (p.country.length < 3 || (p.rcv_city && p.rcv_city.length < 3))) { alertBox('اكتب اسم الدولة والمدينة كامل'); return; }
     if (!bankOnly && !data.no_ship && (!p.rcv_name || !p.rcv_phone || !p.rcv_city || !p.address)) { alertBox('عبّ الاسم والجوال والمدينة والعنوان'); return; }
     let cipher = null;
     if (withBank) {
@@ -82,8 +85,11 @@
       const k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(JSON.stringify(b)));
-      const ek = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, await crypto.subtle.exportKey('raw', k));
+      const raw = await crypto.subtle.exportKey('raw', k);
+      const ek = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pub, raw);
       cipher = { ek: b64(ek), iv: b64(iv), ct: b64(ct) };
+      /* قرار 104: نفس المفتاح يتغلّف لكل صاحب مفتاح بنك معتمد في الفريق */
+      for (const r of (data.bank_rcpts || [])) { try { const rp = await crypto.subtle.importKey('jwk', r.pub, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']); (cipher.eks = cipher.eks || {})[r.fp] = b64(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, rp, raw)); } catch (_) { } }
     }
     $('send').disabled = true;
     const r = await sb.rpc('intake_submit', { p_token: token, p, p_cipher: cipher });
