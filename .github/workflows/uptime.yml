@@ -1,0 +1,43 @@
+# مراقبة «أداء فريق العز»: يفحص قاعدة البيانات كل 5 دقائق تقريباً، ولو توقفت يفتح بلاغاً (يوصل إيميل من GitHub)، ولما ترجع يقفله.
+# بدون أي مفتاح سري: يستخدم نفس المفتاح العام الموجود في config.js. الرد الطبيعي للزائر رفض (401)، وهذا معناه إن القاعدة ترد.
+name: uptime
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  issues: write
+concurrency: { group: uptime, cancel-in-progress: false }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: check and report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -u
+          URL=$(grep -oE "https://[a-z0-9]+\.supabase\.co" config.js | head -1)
+          KEY=$(grep -oE "sb_publishable_[A-Za-z0-9_-]+" config.js | head -1)
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "config.js is missing the address or key"; exit 1; fi
+          ok=0; seen=""
+          # 3 محاولات بينها 25 ثانية، عشان رمشة نت ما تطلع إنذار كاذب
+          for n in 1 2 3; do
+            code=$(curl -s -o /dev/null -m 15 -w '%{http_code}' -H "apikey: $KEY" "$URL/rest/v1/members?select=id&limit=1" || true)
+            seen="$seen $code"; echo "try $n: $code"
+            case "$code" in 200|401|403) ok=1; break;; esac
+            [ "$n" -lt 3 ] && sleep 25
+          done
+          now=$(TZ=Asia/Riyadh date '+%Y-%m-%d %H:%M')
+          open=$(gh issue list -R "$REPO" --state open --search 'in:title "النظام متوقف"' --json number --jq '.[0].number // empty')
+          if [ "$ok" = 0 ] && [ -z "$open" ]; then
+            printf '%s\n' "@$OWNER النظام ما يرد من $now بتوقيت الرياض (3 محاولات:$seen)." "" "**وش تسوي:**" "1. قل للفريق: حساباتكم سليمة، لا تغيّرون كلمة المرور." "2. افتح Supabase ← المشروع 3zz-group ← Settings ← General ← Restart project." "3. لو ما رجع خلال 10 دقائق: شوف status.supabase.com." "" "هذا البلاغ ينقفل لحاله أول ما يرجع النظام." > body.md
+            gh issue create -R "$REPO" --title "النظام متوقف — $now" --body-file body.md --assignee "$OWNER"
+          elif [ "$ok" = 1 ] && [ -n "$open" ]; then
+            gh issue close "$open" -R "$REPO" --comment "@$OWNER رجع النظام يشتغل $now بتوقيت الرياض."
+          fi
