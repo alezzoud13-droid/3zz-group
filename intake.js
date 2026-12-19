@@ -6,6 +6,8 @@ if (window.top !== window.self) { document.documentElement.innerHTML = ''; throw
   const say = t => { $('msg').textContent = t; };
   const b64 = buf => { const a = new Uint8Array(buf); let s = ''; for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); };
   const { data, error } = await sb.rpc('intake_get', { p_token: token });
+  const slow = e => !!e && (e.code === 'PT429' || /محاولات كثيرة/.test(e.message || ''));   /* حد الطلبات (095) */
+  if (slow(error)) return say('محاولات كثيرة ورا بعض. انتظر 5 دقايق وافتح الرابط مرة ثانية.');
   if (error || !data) return say('الرابط غير صحيح أو انتهى. تواصل مع الموظف اللي أرسله لك.');
   say(`هلا ${data.name}، نورتنا. عبّ بياناتك تحت عشان نشحن لك${data.campaign ? ' منتج حملة «' + data.campaign + '»' : ''}.`);
   /* قرار 63: الرابط يطلب البيانات البنكية مع العنوان. لو العنوان انرسل قبل والبنك ناقص، يطلب البنك بس */
@@ -55,6 +57,7 @@ if (window.top !== window.self) { document.documentElement.innerHTML = ''; throw
     $('send').disabled = true;
     const r = await sb.rpc('intake_submit', { p_token: token, p, p_cipher: cipher });
     $('send').disabled = false;
+    if (slow(r.error)) return alertBox('محاولات كثيرة ورا بعض. انتظر 5 دقايق واضغط إرسال مرة ثانية. بياناتك باقية في الصفحة.');
     if (r.error || !r.data) return alertBox('ما قدرنا نحفظ. جرّب مرة ثانية.');
     $('form').hidden = true; say('وصلتنا بياناتك، شكراً لك. بنبلغك أول ما ينشحن المنتج.');
   };
